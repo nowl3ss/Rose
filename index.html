@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>для тебя</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#1c0710}
+canvas{display:block;width:100%;height:100%}
+</style></head><body><canvas id="c"></canvas>
+<script>
+const tg = window.Telegram?.WebApp; tg?.ready(); tg?.expand();
+try { tg?.setHeaderColor('#1c0710'); } catch(e){}
+
+let title = 'для тебя:';
+const sp = tg?.initDataUnsafe?.start_param || new URLSearchParams(location.search).get('startapp');
+if (sp) try {
+  const b = atob(sp.replace(/-/g,'+').replace(/_/g,'/'));
+  title = new TextDecoder().decode(Uint8Array.from(b, c => c.charCodeAt(0)));
+} catch(e){}
+
+const WORD = 'люблю';            // из этих букв состоит роза
+const c = document.getElementById('c'), g = c.getContext('2d');
+let W, H, cell, R;
+function resize(){
+  const d = Math.min(devicePixelRatio, 2);
+  W = innerWidth; H = innerHeight; c.width = W*d; c.height = H*d; g.setTransform(d,0,0,d,0,0);
+  R = Math.min(W*.42, H*.3); cell = Math.max(4, R/36);
+}
+addEventListener('resize', resize); resize();
+
+// слои лепестков: [количество, длина, наклон бутона, наклон раскрытой розы]
+const LAYERS = [[7,1,1.25,.22],[6,.82,1.35,.5],[5,.64,1.42,.8],[4,.46,1.48,1.05],[3,.3,1.52,1.3]];
+
+function frame(bloom, yaw){
+  const buf = new Map();
+  const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(.95), sp_ = Math.sin(.95);
+  LAYERS.forEach(([k,len,closed,open], l) => {
+    const tilt = closed + (open-closed)*bloom;
+    for (let i=0;i<k;i++){
+      const phi = 2*Math.PI*i/k + l*.9;
+      for (let a=0;a<=30;a++) for (let b=-16;b<=16;b++){
+        const u=a/30, v=b/16;
+        const w = len*.62*Math.sin(Math.PI*Math.min(u*.72+.04,1))*v;
+        const t = tilt + .5*u*u*(1-bloom) - .45*u*u*u*bloom;   // загиб края
+        const r = len*u*Math.cos(t) + .04;
+        const z = len*u*Math.sin(t) + .16*v*v*len*u + l*.045;
+        const x = r*Math.cos(phi) - w*Math.sin(phi), y = r*Math.sin(phi) + w*Math.cos(phi);
+        const X = x*cy - y*sy, Y = x*sy + y*cy;
+        const sx = X, syy = Y*cp - z*sp_, depth = Y*sp_ + z*cp;
+        const gx = Math.round(sx*R/cell), gy = Math.round(syy*R/cell), key = gx+','+gy;
+        const old = buf.get(key);
+        if (old && old.depth >= depth) continue;
+        const edge = u>.9 || Math.abs(v)>.86;
+        const light = 20 + 22*u + 8*Math.cos(phi+yaw+2.3) + l*2 + (edge?20:0);
+        buf.set(key, {gx,gy,depth,light});
+      }
+    }
+  });
+  return [...buf.values()];
+}
+
+const dust = Array.from({length:45}, () => [Math.random(), Math.random(), Math.random()]);
+const CYCLE = 15, FADE = 10.6;
+let start = performance.now();
+c.addEventListener('click', () => { start = performance.now(); tg?.HapticFeedback?.impactOccurred('light'); });
+
+function draw(now){
+  const t = ((now-start)/1000) % CYCLE;
+  const bg = g.createRadialGradient(W/2,H*.44,0,W/2,H*.44,H*.6);
+  bg.addColorStop(0,'#4a0d22'); bg.addColorStop(1,'#1c0710');
+  g.fillStyle = bg; g.fillRect(0,0,W,H);
+
+  g.fillStyle = 'rgba(255,110,140,.45)';
+  dust.forEach(([x,y,z]) => {
+    const yy = (y*H - now*.008*(.4+z)) % H;
+    g.beginPath(); g.arc(x*W + Math.sin(now/900+z*9)*8, (yy+H)%H, 1+z*2, 0, 7); g.fill();
+  });
+
+  const e = Math.min(Math.max((t-.7)/4.3,0),1), bloom = e*e*(3-2*e);
+  const gone = Math.max(t-FADE,0);
+  const appear = Math.min(t/1.5,1);
+  g.font = `bold ${cell*1.35}px monospace`; g.textAlign='center'; g.textBaseline='middle';
+  for (const p of frame(bloom, Math.min(t,FADE)*.18)){
+    const seed = Math.abs(Math.sin(p.gx*12.9+p.gy*78.2));
+    const x = W/2 + p.gx*cell + gone*gone*(seed-.5)*40;
+    const y = H*.47 + p.gy*cell - gone*gone*seed*18 + Math.sin(t*3+seed*9)*gone*6;
+    g.globalAlpha = Math.max(0, appear - gone/(1.2+seed*2.5));
+    g.fillStyle = `hsl(${345+seed*8} 75% ${p.light*.62}%)`;
+    g.fillRect(x-cell/2, y-cell/2, cell, cell);
+    g.fillStyle = `hsl(348 85% ${p.light+16}%)`;
+    g.fillText(WORD[((p.gx+p.gy*3)%WORD.length+WORD.length)%WORD.length], x, y);
+  }
+  g.globalAlpha = 1;
+
+  const n = Math.floor(t*9);
+  g.fillStyle = '#e8c3cc'; g.font = '18px system-ui, sans-serif';
+  g.fillText(title.slice(0,n) + (Math.floor(now/450)%2 ? '|' : ' '), W/2, H*.1, W-32);
+  requestAnimationFrame(draw);
+}
+requestAnimationFrame(draw);
+</script></body></html>
